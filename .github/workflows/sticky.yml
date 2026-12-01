@@ -1,0 +1,51 @@
+name: Sticky
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    # Monday morning, so a new release that breaks the module shows up
+    # here and not in somebody's build
+    - cron: '41 7 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sticky:
+    name: pinning against two real backends
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # t/ checks the directives and the cookie attributes.  Here the module
+    # is driven with two backends that answer with their own name, for what
+    # a suite cannot see: that the cookie pins a client across requests,
+    # that round robin reaches both peers without one, that no_fallback
+    # answers 502 rather than moving the client, and that a Set-Cookie of
+    # the same name from the backend is replaced rather than doubled.
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        with:
+          test-nginx: 'false'
+
+      - name: Build the server
+        run: |
+          . .github/versions.env
+          ci/build.sh "$NGINX_VERSION" "$HOME/ngx"
+
+      - name: Drive the module
+        run: ci/sticky.sh "$HOME/ngx/sbin/nginx"
+
+      - name: Build the module as a loadable object
+        run: |
+          . .github/versions.env
+          ci/build.sh "$NGINX_VERSION" "$HOME/ngx-dyn" dynamic
+
+      - name: Drive the loaded module
+        run: |
+          STICKY_LOAD_MODULE=$HOME/ngx-dyn/modules/ngx_http_sticky_module.so \
+            ci/sticky.sh "$HOME/ngx-dyn/sbin/nginx"
